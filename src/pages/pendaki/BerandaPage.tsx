@@ -38,6 +38,23 @@ function getMountainFallbackImage(name?: string): string {
   return rinjaniImg;
 }
 
+function getSafeDurationHours(trail: Trail): number {
+  const raw = Number((trail as Trail & { est_duration_hours?: unknown }).est_duration_hours);
+  return Number.isFinite(raw) && raw > 0 ? raw : 6;
+}
+
+function getSafeDistanceKm(trail: Trail): number {
+  const raw = Number((trail as Trail & { distance_km?: unknown }).distance_km);
+  return Number.isFinite(raw) && raw >= 0 ? raw : 8;
+}
+
+function getSafeRemainingQuota(entry: unknown): number {
+  if (!entry || typeof entry !== 'object') return 0;
+  const obj = entry as Record<string, unknown>;
+  const raw = Number(obj.remaining ?? obj.remaining_quota ?? 0);
+  return Number.isFinite(raw) ? Math.max(0, raw) : 0;
+}
+
 interface BerandaPageProps {
   user: User | null;
   onSelectMountain: (mountainId: number) => void;
@@ -146,8 +163,8 @@ export const BerandaPage: React.FC<BerandaPageProps> = ({
             let sumRemaining = 0;
             for (const tr of openTrails) {
               const qList = await api.getQuota(tr.id, today, next3).catch(() => []);
-              if (qList.length > 0) {
-                sumRemaining += qList[0].remaining;
+              if (Array.isArray(qList) && qList.length > 0) {
+                sumRemaining += getSafeRemainingQuota(qList[0]);
               }
             }
             quotaEntries[m.id] = sumRemaining;
@@ -206,7 +223,7 @@ export const BerandaPage: React.FC<BerandaPageProps> = ({
       if (heightFilter === '3000plus' && (m.height_mdpl ?? 0) < 3000) return false;
       if (onlyBeginner && !m.beginner_friendly && m.difficulty !== 'mudah') return false;
       if (onlyWater && !mTrails.some((t) => t.has_water_source)) return false;
-      if (onlyOneDay && !mTrails.some((t) => t.est_duration_hours <= 8)) return false;
+      if (onlyOneDay && !mTrails.some((t) => getSafeDurationHours(t) <= 8)) return false;
       return true;
     });
   }, [
@@ -600,7 +617,7 @@ export const BerandaPage: React.FC<BerandaPageProps> = ({
               className="min-h-[44px] px-3 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white font-semibold text-slate-800"
             >
               <option value="semua">Semua Mdpl</option>
-              <option value="under3000">kurang dari 3.000 mdpl</option>
+              <option value="under3000">Di bawah 3.000 mdpl</option>
               <option value="3000plus">3.000 mdpl ke atas</option>
             </select>
           </div>
@@ -673,7 +690,7 @@ export const BerandaPage: React.FC<BerandaPageProps> = ({
             const isCompared = compareIds.includes(m.id);
             const hasWater = mTrails.some((t) => t.has_water_source);
             const minDur = mTrails.length
-              ? Math.min(...mTrails.map((t) => t.est_duration_hours))
+              ? Math.min(...mTrails.map((t) => getSafeDurationHours(t)))
               : null;
 
             return (
@@ -894,8 +911,8 @@ export const BerandaPage: React.FC<BerandaPageProps> = ({
                     <td className="py-2.5 px-3 text-slate-600">Estimasi Durasi &amp; Jarak</td>
                     {comparedMountains.map((m) => {
                       const mt = trails.filter((t) => t.mountain_id === m.id);
-                      const minDur = mt.length ? Math.min(...mt.map((t) => t.est_duration_hours)) : 0;
-                      const minDist = mt.length ? Math.min(...mt.map((t) => t.distance_km)) : 0;
+                      const minDur = mt.length ? Math.min(...mt.map((t) => getSafeDurationHours(t))) : 0;
+                      const minDist = mt.length ? Math.min(...mt.map((t) => getSafeDistanceKm(t))) : 0;
                       return (
                         <td key={m.id} className="py-2.5 px-3 font-mono tabular-nums">
                           ±{minDur} jam · {minDist} km

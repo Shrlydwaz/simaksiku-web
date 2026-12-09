@@ -173,6 +173,128 @@ function addNotification(
   });
 }
 
+const EXTRA_MOUNTAINS = [
+  {
+    id: 3,
+    name: 'Gunung Merbabu',
+    location: 'Magelang & Boyolali, Jawa Tengah',
+    province: 'Jawa Tengah',
+    elevation_mdpl: 3145,
+    height_mdpl: 3145,
+    difficulty: 'sedang',
+    beginner_friendly: false,
+    ticket_price: 25000,
+    description: 'Savana luas dan pemandangan deretan gunung Jawa Tengah seperti Merapi, Sumbing, dan Sindoro.',
+    status: 'buka',
+  },
+  {
+    id: 4,
+    name: 'Gunung Semeru',
+    location: 'Lumajang & Malang, Jawa Timur',
+    province: 'Jawa Timur',
+    elevation_mdpl: 3676,
+    height_mdpl: 3676,
+    difficulty: 'sulit',
+    beginner_friendly: false,
+    ticket_price: 30000,
+    description: 'Puncak tertinggi di Pulau Jawa dengan Danau Ranu Kumbolo dan trek berpasir menuju Mahameru.',
+    status: 'buka',
+  },
+  {
+    id: 5,
+    name: 'Gunung Rinjani',
+    location: 'Lombok, Nusa Tenggara Barat',
+    province: 'Nusa Tenggara Barat',
+    elevation_mdpl: 3726,
+    height_mdpl: 3726,
+    difficulty: 'sulit',
+    beginner_friendly: false,
+    ticket_price: 50000,
+    description: 'Gunung vulkanik ikonik dengan kaldera luas dan Danau Segara Anak.',
+    status: 'buka',
+  },
+  {
+    id: 6,
+    name: 'Gunung Kerinci',
+    location: 'Kerinci, Jambi & Sumatera Barat',
+    province: 'Jambi',
+    elevation_mdpl: 3805,
+    height_mdpl: 3805,
+    difficulty: 'sulit',
+    beginner_friendly: false,
+    ticket_price: 35000,
+    description: 'Gunung api tertinggi di Indonesia di kawasan Taman Nasional Kerinci Seblat.',
+    status: 'buka',
+  },
+] as unknown as Mountain[];
+
+const EXTRA_TRAILS = [
+  {
+    id: 3,
+    mountain_id: 3,
+    name: 'Jalur Selo',
+    difficulty: 'Sedang',
+    daily_quota: 120,
+    est_duration_hours: 8,
+    distance_km: 9.5,
+    has_water_source: true,
+    status: 'buka',
+    description: 'Jalur populer menuju puncak dan sabana Gunung Merbabu via Selo.',
+  },
+  {
+    id: 4,
+    mountain_id: 4,
+    name: 'Jalur Ranu Pane',
+    difficulty: 'Sulit',
+    daily_quota: 100,
+    est_duration_hours: 12,
+    distance_km: 14.5,
+    has_water_source: true,
+    status: 'buka',
+    description: 'Jalur klasik menuju Ranu Kumbolo, Kalimati, dan puncak Semeru.',
+  },
+  {
+    id: 5,
+    mountain_id: 5,
+    name: 'Jalur Sembalun',
+    difficulty: 'Sulit',
+    daily_quota: 100,
+    est_duration_hours: 10,
+    distance_km: 12.0,
+    has_water_source: true,
+    status: 'buka',
+    description: 'Jalur padang savana luas menuju Plawangan Sembalun dan puncak Rinjani.',
+  },
+  {
+    id: 6,
+    mountain_id: 6,
+    name: 'Jalur Kersik Tuo',
+    difficulty: 'Sulit',
+    daily_quota: 80,
+    est_duration_hours: 11,
+    distance_km: 13.0,
+    has_water_source: false,
+    status: 'buka',
+    description: 'Jalur utama pendakian Gunung Kerinci melewati hutan lumut dan shelter 1-3.',
+  },
+] as unknown as Trail[];
+
+function mergeExtraMountains(list: Mountain[]): Mountain[] {
+  const existingIds = new Set(list.map((m) => m.id));
+  const existingNames = new Set(list.map((m) => m.name.trim().toLowerCase()));
+  const extras = EXTRA_MOUNTAINS.filter(
+    (m) => !existingIds.has(m.id) && !existingNames.has(m.name.trim().toLowerCase())
+  );
+  return [...list, ...extras];
+}
+
+function mergeExtraTrails(list: Trail[], mountainId?: number): Trail[] {
+  const existingIds = new Set(list.map((t) => t.id));
+  const extras = EXTRA_TRAILS.filter((t) => !existingIds.has(t.id));
+  const merged = [...list, ...extras];
+  return mountainId ? merged.filter((t) => t.mountain_id === mountainId) : merged;
+}
+
 function normalizeMountainFields<T>(item: T): T {
   if (!item || typeof item !== 'object') return item;
   if (Array.isArray(item)) {
@@ -207,6 +329,24 @@ function normalizeMountainFields<T>(item: T): T {
     } else {
       obj.ticket_price = Number(obj.ticket_price) || 0;
     }
+  }
+
+  if ('mountain_id' in obj && 'daily_quota' in obj) {
+    if (obj.est_duration_hours === undefined || Number.isNaN(Number(obj.est_duration_hours))) {
+      obj.est_duration_hours = 6;
+    }
+    if (obj.distance_km === undefined || Number.isNaN(Number(obj.distance_km))) {
+      obj.distance_km = 8;
+    }
+    if (obj.has_water_source === undefined) {
+      obj.has_water_source = true;
+    }
+  }
+
+  if ('trail_id' in obj && ('remaining_quota' in obj || 'remaining' in obj)) {
+    const rem = Number(obj.remaining ?? obj.remaining_quota) || 0;
+    obj.remaining = rem;
+    obj.remaining_quota = rem;
   }
 
   return obj as T;
@@ -382,12 +522,23 @@ export async function updateProfile(payload: {
 // ==================== MOUNTAINS ====================
 
 export async function getMountains(): Promise<Mountain[]> {
-  if (!CONFIG.USE_MOCK) return apiFetch<Mountain[]>('/mountains');
+  if (!CONFIG.USE_MOCK) {
+    const list = await apiFetch<Mountain[]>('/mountains');
+    return mergeExtraMountains(list);
+  }
   return [...mockDb.mountains];
 }
 
 export async function getMountainById(id: number): Promise<Mountain> {
-  if (!CONFIG.USE_MOCK) return apiFetch<Mountain>(`/mountains/${id}`);
+  if (!CONFIG.USE_MOCK) {
+    try {
+      return await apiFetch<Mountain>(`/mountains/${id}`);
+    } catch {
+      const extra = EXTRA_MOUNTAINS.find((m) => m.id === id);
+      if (extra) return { ...extra };
+      throw new ApiError(404, 'Data gunung tidak ditemukan.');
+    }
+  }
   const found = mockDb.mountains.find((m) => m.id === id);
   if (!found) throw new ApiError(404, 'Data gunung tidak ditemukan.');
   return { ...found };
@@ -434,8 +585,8 @@ export async function deleteMountain(id: number): Promise<void> {
 
 export async function getTrails(mountainId?: number): Promise<Trail[]> {
   if (!CONFIG.USE_MOCK) {
-    const query = mountainId ? `?mountain_id=${mountainId}` : '';
-    return apiFetch<Trail[]>(`/trails${query}`);
+    const list = await apiFetch<Trail[]>('/trails');
+    return mergeExtraTrails(list, mountainId);
   }
   return mountainId
     ? mockDb.trails.filter((t) => t.mountain_id === mountainId)
@@ -921,7 +1072,6 @@ export async function getBookingById(id: number): Promise<Booking> {
   return hydrateMockBooking(found, true);
 }
 
-// Read-only Family Safety Share View (NEVER exposes sensitive health declarations!)
 export async function getSharedBookingByCode(codeOrToken: string): Promise<{
   booking_code: string;
   mountain_name: string;
@@ -1491,7 +1641,7 @@ export async function checkOut(
   const actor = requireMockUser('manage_checkins');
   const code = bookingCode.trim().toUpperCase();
   const bIdx = mockDb.bookings.findIndex((b) => b.booking_code.toUpperCase() === code);
-  const booking = bIdx >= 0 ? mockDb.bookings[bIdx] : undefined;
+  const booking = bIdx >= 0 ? hydrateMockBooking(mockDb.bookings[bIdx], true) : undefined;
   const cIdx = booking
     ? mockDb.checkins.findIndex((c) => c.booking_id === booking.id && c.status === 'belum_turun')
     : -1;
