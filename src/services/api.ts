@@ -239,7 +239,7 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
     throw new ApiError(response.status, serverMsg || `Permintaan gagal (kode ${response.status}).`);
   }
 
-  return body as T;
+  return normalizeMountainFields(body) as T;
 }
 
 // ==================== AUTH ====================
