@@ -188,8 +188,30 @@ function normalizeMountainFields<T>(item: T): T {
     obj.height_mdpl = val;
     obj.elevation_mdpl = val;
   }
+
+  if ('name' in obj && ('elevation_mdpl' in obj || 'height_mdpl' in obj || 'status' in obj)) {
+    if (!obj.province) {
+      obj.province =
+        typeof obj.location === 'string' && obj.location.includes(',')
+          ? obj.location.split(',').pop()!.trim()
+          : obj.location || 'Indonesia';
+    }
+    if (!obj.difficulty) {
+      obj.difficulty = 'sedang';
+    }
+    if (obj.beginner_friendly === undefined) {
+      obj.beginner_friendly = (Number(obj.height_mdpl) || 0) < 2800;
+    }
+    if (obj.ticket_price === undefined || Number.isNaN(Number(obj.ticket_price))) {
+      obj.ticket_price = 25000;
+    } else {
+      obj.ticket_price = Number(obj.ticket_price) || 0;
+    }
+  }
+
   return obj as T;
 }
+
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -1020,7 +1042,6 @@ export async function createBooking(payload: CreateBookingPayload): Promise<Book
     mockDb.climbers.push(rec);
   });
 
-  // Store Payment Transaction (1 booking = 1 transaction)
   mockDb.paymentTransactions.push({
     id: nextId(mockDb.paymentTransactions),
     booking_id: newId,
@@ -1033,7 +1054,6 @@ export async function createBooking(payload: CreateBookingPayload): Promise<Book
     breakdown_summary: tariff.lineItems,
   });
 
-  // Store Health Declarations & Documents if provided
   if (payload.health_declarations && payload.health_declarations.length > 0) {
     payload.health_declarations.forEach((hd) => {
       mockDb.healthDeclarations.push({
@@ -1054,7 +1074,6 @@ export async function createBooking(payload: CreateBookingPayload): Promise<Book
     });
   }
 
-  // Store EcoTrack waste checklist
   const wasteItems: WasteChecklistItem[] =
     payload.waste_items && payload.waste_items.length > 0
       ? payload.waste_items
@@ -1076,7 +1095,6 @@ export async function createBooking(payload: CreateBookingPayload): Promise<Book
     created_at: nowStr,
   });
 
-  // Auto-assign active guide if trail requires or requested
   if (newBooking.need_guide) {
     const availGuide = mockDb.guides.find(
       (g) =>
@@ -1239,7 +1257,7 @@ export async function cancelBooking(id: number): Promise<Booking> {
         id: nextId(mockDb.refunds),
         booking_id: id,
         transaction_id: mockDb.paymentTransactions[txIdx].id,
-        amount: Math.round(b.total_price * 0.8), // Simulasi potongan admin 20%
+        amount: Math.round(b.total_price * 0.8),
         reason: 'Pembatalan oleh pendaki (pengembalian dana simulasi 80%).',
         status: 'diproses',
         requested_at: new Date().toISOString(),
@@ -1341,7 +1359,7 @@ export async function verifyHealthDeclaration(
     addNotification(
       bk.user_id,
       `Verifikasi Kesehatan (${bk.booking_code})`,
-      `Anggota ${mockDb.healthDeclarations[idx].climber_name}: ${status.toUpperCase()} Ã¢â‚¬â€ ${note || 'Selesai diperiksa.'}`,
+      `Anggota ${mockDb.healthDeclarations[idx].climber_name}: ${status.toUpperCase()} — ${note || 'Selesai diperiksa.'}`,
       'kesehatan'
     );
   }
@@ -1437,7 +1455,6 @@ export async function checkIn(
     override_health_reason: options?.overrideHealthReason,
   });
 
-  // Move EcoTrack to Menunggu pemeriksaan
   const trashIdx = mockDb.trashDeclarations.findIndex((t) => t.booking_id === booking.id);
   if (trashIdx >= 0) {
     mockDb.trashDeclarations[trashIdx] = {
@@ -1719,7 +1736,6 @@ export async function saveTrailClosure(
     mockDb.trailClosures.push(saved);
   }
 
-  // Notify affected future bookers automatically
   let affected = 0;
   if (saved.active) {
     const affectedTrailIds = saved.trail_id
@@ -2099,7 +2115,6 @@ export async function getReportSummary(params: {
     provMap.set(prov, (provMap.get(prov) ?? 0) + 1);
   }
 
-  // Anonymous aggregate readiness distribution (no personal names returned!)
   const readinessDist = { HIJAU: 0, KUNING: 0, MERAH: 0 };
   for (const h of mockDb.healthDeclarations) {
     if (bookingIds.has(h.booking_id)) {
