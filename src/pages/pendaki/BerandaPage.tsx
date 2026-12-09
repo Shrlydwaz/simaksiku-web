@@ -15,11 +15,28 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react';
+import gedeImg from '../../assets/images/gunung_gede_pangrango_1796795314443.jpg';
+import kerinciImg from '../../assets/images/gunung_kerinci_1796795315750.jpg';
+import merbabuImg from '../../assets/images/gunung_merbabu_1796795315083.jpg';
+import prauImg from '../../assets/images/gunung_prau_1796795314390.jpg';
+import rinjaniImg from '../../assets/images/gunung_rinjani_1796795314551.jpg';
+import semeruImg from '../../assets/images/gunung_semeru_1796795314169.jpg';
 import { CONFIG } from '../../config';
 import * as api from '../../services/api';
 import { addDaysISO, formatRupiah, toISODate } from '../../services/quota';
 import { isManagerRole } from '../../services/permissions';
 import type { Mountain, Trail, User } from '../../types';
+
+function getMountainFallbackImage(name?: string): string {
+  const lower = (name || '').toLowerCase();
+  if (lower.includes('gede') || lower.includes('pangrango')) return gedeImg;
+  if (lower.includes('kerinci')) return kerinciImg;
+  if (lower.includes('merbabu')) return merbabuImg;
+  if (lower.includes('prau')) return prauImg;
+  if (lower.includes('rinjani')) return rinjaniImg;
+  if (lower.includes('semeru')) return semeruImg;
+  return rinjaniImg;
+}
 
 interface BerandaPageProps {
   user: User | null;
@@ -150,7 +167,14 @@ export const BerandaPage: React.FC<BerandaPageProps> = ({
   }, []);
 
   const provinces = useMemo(
-    () => Array.from(new Set(mountains.map((m) => m.province))),
+    () =>
+      Array.from(
+        new Set(
+          mountains
+            .map((m) => (m.province || '').trim())
+            .filter((p): p is string => Boolean(p))
+        )
+      ),
     [mountains]
   );
 
@@ -170,7 +194,7 @@ export const BerandaPage: React.FC<BerandaPageProps> = ({
       if (
         q &&
         !m.name.toLowerCase().includes(q) &&
-        !m.province.toLowerCase().includes(q) &&
+        !(m.province || '').toLowerCase().includes(q) &&
         !mTrails.some((t) => t.name.toLowerCase().includes(q))
       ) {
         return false;
@@ -178,8 +202,8 @@ export const BerandaPage: React.FC<BerandaPageProps> = ({
       if (provinceFilter !== 'semua' && m.province !== provinceFilter) return false;
       if (difficultyFilter !== 'semua' && m.difficulty !== difficultyFilter) return false;
       if (statusFilter !== 'semua' && m.status !== statusFilter) return false;
-      if (heightFilter === 'under3000' && m.height_mdpl >= 3000) return false;
-      if (heightFilter === '3000plus' && m.height_mdpl < 3000) return false;
+      if (heightFilter === 'under3000' && (m.height_mdpl ?? 0) >= 3000) return false;
+      if (heightFilter === '3000plus' && (m.height_mdpl ?? 0) < 3000) return false;
       if (onlyBeginner && !m.beginner_friendly && m.difficulty !== 'mudah') return false;
       if (onlyWater && !mTrails.some((t) => t.has_water_source)) return false;
       if (onlyOneDay && !mTrails.some((t) => t.est_duration_hours <= 8)) return false;
@@ -225,7 +249,7 @@ export const BerandaPage: React.FC<BerandaPageProps> = ({
         }`}
       >
         <img
-          src="/src/assets/images/gunung_rinjani_1796795314551.jpg"
+          src={rinjaniImg}
           alt="Panorama kaldera dan danau vulkanik pegunungan Indonesia"
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover opacity-45"
@@ -593,7 +617,7 @@ export const BerandaPage: React.FC<BerandaPageProps> = ({
                 onClick={() => onSelectMountain(m.id)}
                 className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-900 hover:text-white text-slate-800 border border-slate-200 font-semibold transition-colors"
               >
-                {m.name} · {m.height_mdpl.toLocaleString('id-ID')}m
+                {m.name} · {(m.height_mdpl ?? 0).toLocaleString('id-ID')}m
               </button>
             ))}
           </div>
@@ -659,15 +683,21 @@ export const BerandaPage: React.FC<BerandaPageProps> = ({
               >
                 <div className="relative aspect-[16/10] bg-emerald-950 overflow-hidden">
                   <img
-                    src={m.photo_url}
+                    src={m.photo_url || getMountainFallbackImage(m.name)}
                     alt={m.name}
                     referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      const fallback = getMountainFallbackImage(m.name);
+                      if (e.currentTarget.src !== fallback) {
+                        e.currentTarget.src = fallback;
+                      }
+                    }}
                     className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/15 to-transparent" />
                   <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between text-white">
                     <span className="font-mono text-sm font-bold tabular-nums">
-                      {m.height_mdpl.toLocaleString('id-ID')} mdpl
+                      {(m.height_mdpl ?? 0).toLocaleString('id-ID')} mdpl
                     </span>
                     <span
                       className={`text-xs font-bold px-2.5 py-1 rounded-lg shadow-xs ${
@@ -848,7 +878,7 @@ export const BerandaPage: React.FC<BerandaPageProps> = ({
                     <td className="py-2.5 px-3 text-slate-600">Ketinggian</td>
                     {comparedMountains.map((m) => (
                       <td key={m.id} className="py-2.5 px-3 font-mono font-bold tabular-nums">
-                        {m.height_mdpl.toLocaleString('id-ID')} mdpl
+                        {(m.height_mdpl ?? 0).toLocaleString('id-ID')} mdpl
                       </td>
                     ))}
                   </tr>
