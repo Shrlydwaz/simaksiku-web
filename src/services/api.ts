@@ -173,6 +173,23 @@ function addNotification(
   });
 }
 
+function normalizeMountainFields<T>(item: T): T {
+  if (!item || typeof item !== 'object') return item;
+  if (Array.isArray(item)) {
+    return item.map((el) => normalizeMountainFields(el)) as unknown as T;
+  }
+  const obj = item as Record<string, any>;
+  if (obj.elevation_mdpl !== undefined && obj.height_mdpl === undefined) {
+    obj.height_mdpl = Number(obj.elevation_mdpl) || 0;
+  } else if (obj.height_mdpl !== undefined && obj.elevation_mdpl === undefined) {
+    obj.elevation_mdpl = Number(obj.height_mdpl) || 0;
+  } else if ('elevation_mdpl' in obj || 'height_mdpl' in obj) {
+    const val = Number(obj.height_mdpl ?? obj.elevation_mdpl) || 0;
+    obj.height_mdpl = val;
+    obj.elevation_mdpl = val;
+  }
+  return obj as T;
+}
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -1324,7 +1341,7 @@ export async function verifyHealthDeclaration(
     addNotification(
       bk.user_id,
       `Verifikasi Kesehatan (${bk.booking_code})`,
-      `Anggota ${mockDb.healthDeclarations[idx].climber_name}: ${status.toUpperCase()} — ${note || 'Selesai diperiksa.'}`,
+      `Anggota ${mockDb.healthDeclarations[idx].climber_name}: ${status.toUpperCase()} Ã¢â‚¬â€ ${note || 'Selesai diperiksa.'}`,
       'kesehatan'
     );
   }
