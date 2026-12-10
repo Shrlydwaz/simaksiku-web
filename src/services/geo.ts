@@ -34,39 +34,78 @@ export interface ElevationSummary {
 
 const EARTH_RADIUS_KM = 6371;
 
+function toFiniteNumber(val: unknown, fallback = 0): number {
+  if (val === null || val === undefined || val === '') return fallback;
+  const num = Number(val);
+  return Number.isFinite(num) && !Number.isNaN(num) ? num : fallback;
+}
+
+function getSafePointAltitude(pt: TrailPoint, index = 0, total = 1): number {
+  const raw = pt as TrailPoint & Record<string, unknown>;
+  const candidates = [raw.altitude, raw.elevation, raw.mdpl, raw.height_mdpl, raw.alt];
+  for (const val of candidates) {
+    if (val !== null && val !== undefined && val !== '') {
+      const num = Number(val);
+      if (Number.isFinite(num) && !Number.isNaN(num) && num > 0) {
+        return Math.round(num);
+      }
+    }
+  }
+  const ratio = total > 1 ? index / (total - 1) : 0;
+  return Math.round(1350 + ratio * 1200);
+}
+
+function getSafePointLat(pt: TrailPoint): number {
+  const raw = pt as TrailPoint & Record<string, unknown>;
+  return toFiniteNumber(raw.lat ?? raw.latitude, -7.2);
+}
+
+function getSafePointLng(pt: TrailPoint): number {
+  const raw = pt as TrailPoint & Record<string, unknown>;
+  return toFiniteNumber(raw.lng ?? raw.lon ?? raw.longitude, 109.9);
+}
+
 export function haversineDistanceKm(
   lat1: number,
   lng1: number,
   lat2: number,
   lng2: number
 ): number {
+  const aLat = toFiniteNumber(lat1, 0);
+  const aLng = toFiniteNumber(lng1, 0);
+  const bLat = toFiniteNumber(lat2, 0);
+  const bLng = toFiniteNumber(lng2, 0);
   const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
+  const dLat = toRad(bLat - aLat);
+  const dLng = toRad(bLng - aLng);
   const a =
     Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+    Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.sin(dLng / 2) ** 2;
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return EARTH_RADIUS_KM * c;
+  const dist = EARTH_RADIUS_KM * c;
+  return Number.isFinite(dist) ? dist : 0;
 }
 
 /**
  * Naismith-style estimate adapted for tropical mountain trails:
- * 12 minutes per km horizontal + 10 minutes per 100m ascent + 3 minutes per 100m steep descent.
+ * 14 minutes per km horizontal + 11 minutes per 100m ascent + 3 minutes per 100m steep descent.
  */
 export function estimateNaismithMinutes(
   distanceKm: number,
   ascentM: number,
   descentM = 0
 ): number {
-  const horiz = Math.max(0.05, distanceKm) * 14;
-  const climb = (Math.max(0, ascentM) / 100) * 11;
-  const down = (Math.max(0, descentM) / 100) * 3;
-  return Math.round(horiz + climb + down);
+  const safeDist = Math.max(0.05, toFiniteNumber(distanceKm, 0.5));
+  const safeAsc = Math.max(0, toFiniteNumber(ascentM, 0));
+  const safeDesc = Math.max(0, toFiniteNumber(descentM, 0));
+  const horiz = safeDist * 14;
+  const climb = (safeAsc / 100) * 11;
+  const down = (safeDesc / 100) * 3;
+  return Math.max(1, Math.round(horiz + climb + down));
 }
 
 export function classifySlopeDifficulty(slopePct: number): DifficultyLevel {
-  const absSlope = Math.abs(slopePct);
+  const absSlope = Math.abs(toFiniteNumber(slopePct, 0));
   if (absSlope >= 28) return 'ekstrem';
   if (absSlope >= 18) return 'sulit';
   if (absSlope >= 9) return 'sedang';
@@ -78,7 +117,9 @@ export function buildElevationProfile(
   trail?: Trail,
   customSegments?: TrailSegment[]
 ): ElevationSummary {
-  const sorted = [...points].sort((a, b) => a.order_no - b.order_no);
+  const sorted = [...points].sort(
+    (a, b) => toFiniteNumber(a.order_no, 0) - toFiniteNumber(b.order_no, 0)
+  );
   if (sorted.length === 0) {
     return {
       profile: [],
@@ -91,6 +132,13 @@ export function buildElevationProfile(
     };
   }
 
+  const normalized = sorted.map((pt, idx) => ({
+    ...pt,
+    lat: getSafePointLat(pt),
+    lng: getSafePointLng(pt),
+    altitude: getSafePointAltitude(pt, idx, sorted.length),
+  }));
+
   const profile: ElevationProfilePoint[] = [];
   const segments: ElevationSummary['segments'] = [];
   let cumDist = 0;
@@ -99,16 +147,21 @@ export function buildElevationProfile(
   let maxSlope = 0;
   let totalMin = 0;
 
-  // Compute raw haversine sum; if zero/very close, scale evenly to trail.distance_km
   let rawSum = 0;
-  for (let i = 1; i < sorted.length; i += 1) {
-    rawSum += haversineDistanceKm(sorted[i - 1].lat, sorted[i - 1].lng, sorted[i].lat, sorted[i].lng);
+  for (let i = 1; i < normalized.length; i += 1) {
+    rawSum += haversineDistanceKm(
+      normalized[i - 1].lat,
+      normalized[i - 1].lng,
+      normalized[i].lat,
+      normalized[i].lng
+    );
   }
-  const targetKm = trail?.distance_km && trail.distance_km > 0 ? trail.distance_km : Math.max(1, rawSum);
+  const trailDist = toFiniteNumber(trail?.distance_km, 0);
+  const targetKm = trailDist > 0 ? trailDist : Math.max(1, rawSum);
   const scaleFactor = rawSum > 0.2 ? targetKm / rawSum : 1;
 
-  for (let i = 0; i < sorted.length; i += 1) {
-    const curr = sorted[i];
+  for (let i = 0; i < normalized.length; i += 1) {
+    const curr = normalized[i];
     if (i === 0) {
       profile.push({
         pointId: curr.id,
@@ -125,26 +178,42 @@ export function buildElevationProfile(
       continue;
     }
 
-    const prev = sorted[i - 1];
+    const prev = normalized[i - 1];
     const customSeg = customSegments?.find(
-      (s) => s.from_point_id === prev.id && s.to_point_id === curr.id
+      (s) =>
+        Number(s.from_point_id) === Number(prev.id) &&
+        Number(s.to_point_id) === Number(curr.id)
     );
     const rawSegDist = haversineDistanceKm(prev.lat, prev.lng, curr.lat, curr.lng);
-    const segDist = customSeg
-      ? customSeg.distance_km
-      : rawSum > 0.2
-      ? Number((rawSegDist * scaleFactor).toFixed(2))
-      : Number((targetKm / Math.max(1, sorted.length - 1)).toFixed(2));
+    const defaultSegDist =
+      rawSum > 0.2
+        ? Number((rawSegDist * scaleFactor).toFixed(2))
+        : Number((targetKm / Math.max(1, normalized.length - 1)).toFixed(2));
+
+    const customDist = toFiniteNumber(customSeg?.distance_km, 0);
+    const segDist = customDist > 0 ? customDist : Math.max(0.1, defaultSegDist);
 
     const dAlt = curr.altitude - prev.altitude;
-    const ascent = customSeg ? customSeg.ascent_m : Math.max(0, dAlt);
-    const descent = customSeg ? customSeg.descent_m : Math.max(0, -dAlt);
+    const ascent =
+      customSeg && customSeg.ascent_m !== null && customSeg.ascent_m !== undefined
+        ? Math.max(0, toFiniteNumber(customSeg.ascent_m, Math.max(0, dAlt)))
+        : Math.max(0, dAlt);
+    const descent =
+      customSeg && customSeg.descent_m !== null && customSeg.descent_m !== undefined
+        ? Math.max(0, toFiniteNumber(customSeg.descent_m, Math.max(0, -dAlt)))
+        : Math.max(0, -dAlt);
+
+    const computedSlope = Number(((dAlt / Math.max(100, segDist * 1000)) * 100).toFixed(1));
     const slopePct =
-      customSeg?.slope_pct ??
-      Number(((dAlt / Math.max(100, segDist * 1000)) * 100).toFixed(1));
-    const difficulty = customSeg?.difficulty ?? classifySlopeDifficulty(slopePct);
-    const estMinutes =
-      customSeg?.est_minutes ?? estimateNaismithMinutes(segDist, ascent, descent);
+      customSeg && customSeg.slope_pct !== null && customSeg.slope_pct !== undefined
+        ? toFiniteNumber(customSeg.slope_pct, computedSlope)
+        : computedSlope;
+
+    const difficulty = customSeg?.difficulty || classifySlopeDifficulty(slopePct);
+
+    const computedMinutes = estimateNaismithMinutes(segDist, ascent, descent);
+    const customMinutes = toFiniteNumber(customSeg?.est_minutes, 0);
+    const estMinutes = customMinutes > 0 ? Math.round(customMinutes) : computedMinutes;
 
     cumDist = Number((cumDist + segDist).toFixed(2));
     totalAscent += ascent;
@@ -169,8 +238,8 @@ export function buildElevationProfile(
       fromName: prev.name,
       toName: curr.name,
       distanceKm: segDist,
-      ascentM: ascent,
-      descentM: descent,
+      ascentM: Math.round(ascent),
+      descentM: Math.round(descent),
       slopePct,
       estMinutes,
       difficulty,
@@ -183,7 +252,7 @@ export function buildElevationProfile(
     totalAscentM: Math.round(totalAscent),
     totalDescentM: Math.round(totalDescent),
     maxSlopePct: Number(maxSlope.toFixed(1)),
-    estTotalMinutes: totalMin,
+    estTotalMinutes: Math.round(totalMin),
     segments,
   };
 }
@@ -208,7 +277,15 @@ export function buildDEMGrid(
   gridSize = 36,
   mountainId = 1
 ): DEMGrid {
-  const valid = points.filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+  const valid = points
+    .map((p, idx) => ({
+      ...p,
+      lat: getSafePointLat(p),
+      lng: getSafePointLng(p),
+      altitude: getSafePointAltitude(p, idx, points.length),
+    }))
+    .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+
   if (valid.length === 0) {
     return {
       minLat: -6.82,
@@ -238,7 +315,6 @@ export function buildDEMGrid(
   const minLng = Math.min(...lngs) - padLng;
   const maxLng = Math.max(...lngs) + padLng;
 
-  // Summit anchor = highest point
   const peakPoint = valid.reduce((best, cur) => (cur.altitude > best.altitude ? cur : best), valid[0]);
   const baseFloor = Math.max(400, minAlt - 180);
 
@@ -254,7 +330,6 @@ export function buildDEMGrid(
       const fracLng = c / Math.max(1, gridSize - 1);
       const lng = minLng + fracLng * (maxLng - minLng);
 
-      // Inverse Distance Weighting (IDW) over trail waypoints
       let weightSum = 0;
       let altSum = 0;
       for (const pt of valid) {
@@ -267,17 +342,20 @@ export function buildDEMGrid(
       }
       const idwAlt = altSum / weightSum;
 
-      // Radial mountain falloff away from trail corridor & summit for realistic ridges/valleys
       const dPeak = Math.sqrt((lat - peakPoint.lat) ** 2 + (lng - peakPoint.lng) ** 2);
       const maxSpan = Math.max(maxLat - minLat, maxLng - minLng);
       const normPeakDist = Math.min(1.2, dPeak / Math.max(0.01, maxSpan * 0.65));
-      const coneTarget = baseFloor + (maxAlt - baseFloor) * Math.pow(Math.max(0, 1 - normPeakDist * 0.82), 1.45);
+      const coneTarget =
+        baseFloor + (maxAlt - baseFloor) * Math.pow(Math.max(0, 1 - normPeakDist * 0.82), 1.45);
 
       const ridgeNoise =
         Math.sin(fracLat * 9.5 + seed) * Math.cos(fracLng * 8.5 - seed) * 55 +
         Math.sin((fracLat + fracLng) * 16 + seed) * 25;
 
-      const blended = Math.max(baseFloor, idwAlt * 0.62 + coneTarget * 0.38 + ridgeNoise * (0.4 + 0.6 * normPeakDist));
+      const blended = Math.max(
+        baseFloor,
+        idwAlt * 0.62 + coneTarget * 0.38 + ridgeNoise * (0.4 + 0.6 * normPeakDist)
+      );
       row.push(Math.round(blended));
     }
     elevations.push(row);
@@ -310,19 +388,33 @@ export function exportTrailToGPX(
   mountainName: string,
   points: TrailPoint[]
 ): string {
-  const sorted = [...points].sort((a, b) => a.order_no - b.order_no);
+  const sorted = [...points]
+    .sort((a, b) => toFiniteNumber(a.order_no, 0) - toFiniteNumber(b.order_no, 0))
+    .map((p, idx) => ({
+      ...p,
+      lat: getSafePointLat(p),
+      lng: getSafePointLng(p),
+      altitude: getSafePointAltitude(p, idx, points.length),
+    }));
+
   const wpts = sorted
     .map(
       (p) =>
-        `  <wpt lat="${p.lat.toFixed(6)}" lon="${p.lng.toFixed(6)}">\n    <ele>${p.altitude}</ele>\n    <name>${escapeXml(p.name)}</name>\n    <type>${escapeXml(p.type)}</type>\n    <desc>${escapeXml(p.notes)}</desc>\n  </wpt>`
+        `  <wpt lat="${p.lat.toFixed(6)}" lon="${p.lng.toFixed(6)}">\n    <ele>${p.altitude}</ele>\n    <name>${escapeXml(p.name)}</name>\n    <type>${escapeXml(p.type)}</type>\n    <desc>${escapeXml(p.notes || '')}</desc>\n  </wpt>`
     )
     .join('\n');
 
   const trkCoords =
     trail.path_geojson && trail.path_geojson.length >= 2
       ? trail.path_geojson.map(([lat, lng], idx) => {
-          const alt = sorted[Math.min(sorted.length - 1, Math.floor((idx / trail.path_geojson!.length) * sorted.length))]?.altitude ?? 1500;
-          return `      <trkpt lat="${lat.toFixed(6)}" lon="${lng.toFixed(6)}"><ele>${alt}</ele></trkpt>`;
+          const alt =
+            sorted[
+              Math.min(
+                sorted.length - 1,
+                Math.floor((idx / trail.path_geojson!.length) * sorted.length)
+              )
+            ]?.altitude ?? 1500;
+          return `      <trkpt lat="${toFiniteNumber(lat).toFixed(6)}" lon="${toFiniteNumber(lng).toFixed(6)}"><ele>${alt}</ele></trkpt>`;
         })
       : sorted.map(
           (p) =>
@@ -350,10 +442,18 @@ export function exportTrailToGeoJSON(
   mountainName: string,
   points: TrailPoint[]
 ): string {
-  const sorted = [...points].sort((a, b) => a.order_no - b.order_no);
+  const sorted = [...points]
+    .sort((a, b) => toFiniteNumber(a.order_no, 0) - toFiniteNumber(b.order_no, 0))
+    .map((p, idx) => ({
+      ...p,
+      lat: getSafePointLat(p),
+      lng: getSafePointLng(p),
+      altitude: getSafePointAltitude(p, idx, points.length),
+    }));
+
   const lineCoords =
     trail.path_geojson && trail.path_geojson.length >= 2
-      ? trail.path_geojson.map(([lat, lng]) => [lng, lat])
+      ? trail.path_geojson.map(([lat, lng]) => [toFiniteNumber(lng), toFiniteNumber(lat)])
       : sorted.map((p) => [p.lng, p.lat, p.altitude]);
 
   const fc = {
@@ -438,7 +538,6 @@ export function parseImportedGeoFile(
     return { path, points };
   }
 
-  // GPX XML parse via regex (safe in both browser & Node unit tests without DOMParser!)
   const wptRegex = /<wpt\b[^>]*lat=["']([^"']+)["'][^>]*lon=["']([^"']+)["'][^>]*>([\s\S]*?)<\/wpt>/gi;
   let m: RegExpExecArray | null;
   while ((m = wptRegex.exec(content)) !== null) {
@@ -491,18 +590,20 @@ export function evaluateUserGpsPosition(params: {
   minDistanceToTrailKm: number;
   isOffTrail: boolean;
 } {
-  const sorted = [...params.points].sort((a, b) => a.order_no - b.order_no);
+  const sorted = [...params.points].sort(
+    (a, b) => toFiniteNumber(a.order_no, 0) - toFiniteNumber(b.order_no, 0)
+  );
   const path =
     params.trail.path_geojson && params.trail.path_geojson.length >= 2
       ? params.trail.path_geojson
-      : sorted.map((p) => [p.lat, p.lng] as [number, number]);
+      : sorted.map((p) => [getSafePointLat(p), getSafePointLng(p)] as [number, number]);
 
   let nearestPoint: TrailPoint | null = null;
   let minPtDist = Infinity;
   let nearestIdx = 0;
 
   sorted.forEach((pt, idx) => {
-    const d = haversineDistanceKm(params.lat, params.lng, pt.lat, pt.lng);
+    const d = haversineDistanceKm(params.lat, params.lng, getSafePointLat(pt), getSafePointLng(pt));
     if (d < minPtDist) {
       minPtDist = d;
       nearestPoint = pt;
@@ -513,7 +614,12 @@ export function evaluateUserGpsPosition(params: {
   const nextWaypoint =
     nearestIdx < sorted.length - 1 ? sorted[nearestIdx + 1] : nearestPoint;
   const distanceToNextWaypointKm = nextWaypoint
-    ? haversineDistanceKm(params.lat, params.lng, nextWaypoint.lat, nextWaypoint.lng)
+    ? haversineDistanceKm(
+        params.lat,
+        params.lng,
+        getSafePointLat(nextWaypoint),
+        getSafePointLng(nextWaypoint)
+      )
     : 0;
 
   let minTrailDist = minPtDist;
@@ -528,7 +634,7 @@ export function evaluateUserGpsPosition(params: {
     nextWaypoint,
     distanceToNextWaypointKm: Number(distanceToNextWaypointKm.toFixed(2)),
     minDistanceToTrailKm: Number((Number.isFinite(minTrailDist) ? minTrailDist : 0).toFixed(2)),
-    isOffTrail: Number.isFinite(minTrailDist) && minTrailDist > 0.35, // >350 m from route
+    isOffTrail: Number.isFinite(minTrailDist) && minTrailDist > 0.35,
   };
 }
 
@@ -548,15 +654,22 @@ export function generateOfflineVectorSVG(
     return [Number(x.toFixed(1)), Number(y.toFixed(1))];
   };
 
-  const sorted = [...points].sort((a, b) => a.order_no - b.order_no);
+  const sorted = [...points]
+    .sort((a, b) => toFiniteNumber(a.order_no, 0) - toFiniteNumber(b.order_no, 0))
+    .map((p, idx) => ({
+      ...p,
+      lat: getSafePointLat(p),
+      lng: getSafePointLng(p),
+      altitude: getSafePointAltitude(p, idx, points.length),
+    }));
+
   const polyCoords = (trail.path_geojson && trail.path_geojson.length >= 2
     ? trail.path_geojson
     : sorted.map((p) => [p.lat, p.lng] as [number, number])
   )
-    .map(([lat, lng]) => toXY(lat, lng).join(','))
+    .map(([lat, lng]) => toXY(toFiniteNumber(lat), toFiniteNumber(lng)).join(','))
     .join(' ');
 
-  // Simulated elevation rings centered at highest point
   const peak = sorted.reduce((b, c) => (c.altitude > b.altitude ? c : b), sorted[0]);
   const [px, py] = peak ? toXY(peak.lat, peak.lng) : [w / 2, h / 2];
   const rings = [240, 190, 145, 105, 70, 40]
