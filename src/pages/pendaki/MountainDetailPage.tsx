@@ -19,6 +19,12 @@ import {
   Wind,
   X,
 } from 'lucide-react';
+import gedeImg from '../../assets/images/gunung_gede_pangrango_1796795314443.jpg';
+import kerinciImg from '../../assets/images/gunung_kerinci_1796795315750.jpg';
+import merbabuImg from '../../assets/images/gunung_merbabu_1796795315083.jpg';
+import prauImg from '../../assets/images/gunung_prau_1796795314390.jpg';
+import rinjaniImg from '../../assets/images/gunung_rinjani_1796795314551.jpg';
+import semeruImg from '../../assets/images/gunung_semeru_1796795314169.jpg';
 import { TrailMapViewer } from '../../components/TrailMapViewer';
 import * as api from '../../services/api';
 import { MOUNTAIN_EXTRAS } from '../../services/mockData';
@@ -36,6 +42,68 @@ import type {
   TrailSegment,
   User,
 } from '../../types';
+
+function getMountainFallbackImage(name?: string): string {
+  const lower = (name || '').toLowerCase();
+  if (lower.includes('gede') || lower.includes('pangrango')) return gedeImg;
+  if (lower.includes('kerinci')) return kerinciImg;
+  if (lower.includes('merbabu')) return merbabuImg;
+  if (lower.includes('prau')) return prauImg;
+  if (lower.includes('rinjani')) return rinjaniImg;
+  if (lower.includes('semeru')) return semeruImg;
+  return rinjaniImg;
+}
+
+function getSafeMountainImage(mountain: Mountain): string {
+  const raw = mountain as Mountain & Record<string, unknown>;
+  const candidates = [raw.photo_url, raw.image_url, raw.image, raw.photo, raw.cover_image];
+  for (const val of candidates) {
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (
+        trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('data:image/')
+      ) {
+        return trimmed;
+      }
+    }
+  }
+  return getMountainFallbackImage(mountain.name);
+}
+
+function getSafeTicketPrice(mountain: Mountain, mTrails: Trail[]): number {
+  const rawM = mountain as Mountain & Record<string, unknown>;
+  const mountainCandidates = [
+    rawM.ticket_price,
+    rawM.price,
+    rawM.base_price,
+    rawM.simaksi_price,
+    rawM.entry_fee,
+  ];
+  for (const val of mountainCandidates) {
+    const num = Number(val);
+    if (Number.isFinite(num) && num > 0) return num;
+  }
+
+  const trailPrices: number[] = [];
+  for (const t of mTrails) {
+    const rawT = t as Trail & Record<string, unknown>;
+    const tCandidates = [rawT.ticket_price, rawT.price, rawT.base_price, rawT.fee, rawT.simaksi_fee];
+    for (const val of tCandidates) {
+      const num = Number(val);
+      if (Number.isFinite(num) && num > 0) {
+        trailPrices.push(num);
+        break;
+      }
+    }
+  }
+  if (trailPrices.length > 0) {
+    return Math.min(...trailPrices);
+  }
+
+  return 0;
+}
 
 interface MountainDetailPageProps {
   mountainId: number;
@@ -81,34 +149,54 @@ export const MountainDetailPage: React.FC<MountainDetailPageProps> = ({
       setLoading(true);
       setError(null);
       try {
+        const fetchMountainSafe = async (): Promise<Mountain | null> => {
+          try {
+            return await api.getMountainById(mountainId);
+          } catch {
+            const list = await api.getMountains().catch(() => []);
+            return list.find((item) => Number(item.id) === Number(mountainId)) ?? null;
+          }
+        };
+
         const [m, tList, allPts, allSegs, allClosures, annList, revList, condList, rules] =
           await Promise.all([
-            api.getMountainById(mountainId),
-            api.getTrails(mountainId),
-            api.getTrailPoints(),
-            api.getTrailSegments(),
-            api.getTrailClosures(),
-            api.getAnnouncements(mountainId),
-            api.getReviews(mountainId),
-            api.getTrailConditions(mountainId),
-            api.getTariffRules(mountainId),
+            fetchMountainSafe(),
+            api.getTrails(mountainId).catch(() => []),
+            api.getTrailPoints().catch(() => []),
+            api.getTrailSegments().catch(() => []),
+            api.getTrailClosures().catch(() => []),
+            api.getAnnouncements(mountainId).catch(() => []),
+            api.getReviews(mountainId).catch(() => []),
+            api.getTrailConditions(mountainId).catch(() => []),
+            api.getTariffRules(mountainId).catch(() => []),
           ]);
         if (!active) return;
         setMountain(m);
-        setTrails(tList);
-        setCondTrailId(tList[0]?.id ?? 0);
-        const trailIds = new Set(tList.map((t) => t.id));
-        setTrailPoints(allPts.filter((p) => trailIds.has(p.trail_id)));
-        setTrailSegments(allSegs.filter((s) => trailIds.has(s.trail_id)));
-        setClosures(allClosures.filter((c) => c.active && c.mountain_id === mountainId));
-        setAnnouncements(annList);
-        setReviews(revList);
-        setConditions(condList);
-        const rule = rules[0] ?? null;
+        const filteredTrails = Array.isArray(tList)
+          ? tList.filter((t) => Number(t.mountain_id) === Number(mountainId))
+          : [];
+        setTrails(filteredTrails);
+        setCondTrailId(filteredTrails[0]?.id ?? 0);
+        const trailIds = new Set(filteredTrails.map((t) => t.id));
+        setTrailPoints(
+          Array.isArray(allPts) ? allPts.filter((p) => trailIds.has(p.trail_id)) : []
+        );
+        setTrailSegments(
+          Array.isArray(allSegs) ? allSegs.filter((s) => trailIds.has(s.trail_id)) : []
+        );
+        setClosures(
+          Array.isArray(allClosures)
+            ? allClosures.filter((c) => c.active && Number(c.mountain_id) === Number(mountainId))
+            : []
+        );
+        setAnnouncements(Array.isArray(annList) ? annList : []);
+        setReviews(Array.isArray(revList) ? revList : []);
+        setConditions(Array.isArray(condList) ? condList : []);
+        const rule = Array.isArray(rules) ? rules[0] ?? null : null;
         setTariffRule(rule);
         if (rule) {
-          const comps = await api.getTariffComponents(rule.id);
-          if (active) setTariffComponents(comps);
+          const comps = await api.getTariffComponents(rule.id).catch(() => []);
+          if (active) setTariffComponents(Array.isArray(comps) ? comps : []);
         } else {
           setTariffComponents([]);
         }
@@ -180,6 +268,7 @@ export const MountainDetailPage: React.FC<MountainDetailPageProps> = ({
   }
 
   const extras = MOUNTAIN_EXTRAS[mountain.id] ?? MOUNTAIN_EXTRAS[1];
+  const ticketPrice = getSafeTicketPrice(mountain, trails);
 
   return (
     <div className="space-y-8">
@@ -197,9 +286,15 @@ export const MountainDetailPage: React.FC<MountainDetailPageProps> = ({
       {/* Hero Mountain Header */}
       <section className="relative rounded-3xl overflow-hidden bg-emerald-950 text-white border border-emerald-900">
         <img
-          src={mountain.photo_url}
+          src={getSafeMountainImage(mountain)}
           alt={mountain.name}
           referrerPolicy="no-referrer"
+          onError={(e) => {
+            const fallback = getMountainFallbackImage(mountain.name);
+            if (e.currentTarget.src !== fallback) {
+              e.currentTarget.src = fallback;
+            }
+          }}
           className="w-full h-72 sm:h-96 object-cover opacity-75"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/45 to-transparent" />
@@ -208,7 +303,9 @@ export const MountainDetailPage: React.FC<MountainDetailPageProps> = ({
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-emerald-300">
               <span>{mountain.province}</span>
               <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">{mountain.height_mdpl.toLocaleString('id-ID')} mdpl</span>
+              <span className="font-mono tabular-nums">
+                {(mountain.height_mdpl ?? 0).toLocaleString('id-ID')} mdpl
+              </span>
               <span aria-hidden="true">·</span>
               <span className="capitalize">Kesulitan {mountain.difficulty}</span>
               <span aria-hidden="true">·</span>
@@ -235,7 +332,7 @@ export const MountainDetailPage: React.FC<MountainDetailPageProps> = ({
               className="min-h-[48px] px-6 py-3 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:bg-slate-600 text-white text-sm font-bold transition-colors inline-flex items-center gap-2"
             >
               <CalendarPlus className="w-4 h-4" />
-              Daftar Simaksi ({formatRupiah(mountain.ticket_price)}/hari)
+              Daftar Simaksi ({formatRupiah(ticketPrice)}/hari)
             </button>
           </div>
         </div>

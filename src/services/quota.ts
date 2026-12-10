@@ -105,7 +105,14 @@ export function calculateTrailQuotaRange(params: {
 }
 
 export function formatRupiah(amount: number | string | null | undefined): string {
-  const num = Number(amount);
+  if (amount === null || amount === undefined || amount === '') {
+    return 'Rp 0';
+  }
+  let num = typeof amount === 'number' ? amount : Number(amount);
+  if (!Number.isFinite(num) || Number.isNaN(num)) {
+    const cleaned = String(amount).replace(/[^0-9.-]/g, '');
+    num = Number(cleaned);
+  }
   if (!Number.isFinite(num) || Number.isNaN(num)) {
     return 'Rp 0';
   }
