@@ -47,12 +47,27 @@ interface MyBookingsPageProps {
   onStartBooking: () => void;
 }
 
-const STATUS_LABELS: Record<BookingStatus, { label: string; badgeClass: string }> = {
+const STATUS_LABELS: Record<string, { label: string; badgeClass: string }> = {
   menunggu_bayar: { label: 'Menunggu Bayar', badgeClass: 'bg-amber-100 text-amber-950' },
+  pending: { label: 'Menunggu Bayar', badgeClass: 'bg-amber-100 text-amber-950' },
   lunas: { label: 'Lunas', badgeClass: 'bg-emerald-100 text-emerald-900' },
+  paid: { label: 'Lunas', badgeClass: 'bg-emerald-100 text-emerald-900' },
   sedang_mendaki: { label: 'Sedang Mendaki', badgeClass: 'bg-sky-100 text-sky-900' },
   selesai: { label: 'Selesai', badgeClass: 'bg-slate-200 text-slate-900' },
+  completed: { label: 'Selesai', badgeClass: 'bg-slate-200 text-slate-900' },
   dibatalkan: { label: 'Dibatalkan', badgeClass: 'bg-red-100 text-red-900' },
+  cancelled: { label: 'Dibatalkan', badgeClass: 'bg-red-100 text-red-900' },
+};
+
+const getStatusBadge = (status?: string | null) => {
+  const normalized = typeof status === 'string' ? status.trim().toLowerCase() : '';
+  if (normalized && STATUS_LABELS[normalized]) {
+    return STATUS_LABELS[normalized];
+  }
+  return {
+    label: status ? String(status).replace(/_/g, ' ') : 'Status Tidak Diketahui',
+    badgeClass: 'bg-slate-100 text-slate-700',
+  };
 };
 
 export const MyBookingsPage: React.FC<MyBookingsPageProps> = ({
@@ -108,11 +123,11 @@ export const MyBookingsPage: React.FC<MyBookingsPageProps> = ({
         api.getTrailPoints(),
         api.getRefunds().catch(() => []),
       ]);
-      setBookings(bList);
-      setMountains(mList);
-      setTrails(tList);
-      setTrailPoints(pList);
-      setRefunds(rList);
+      setBookings(Array.isArray(bList) ? bList : []);
+      setMountains(Array.isArray(mList) ? mList : []);
+      setTrails(Array.isArray(tList) ? tList : []);
+      setTrailPoints(Array.isArray(pList) ? pList : []);
+      setRefunds(Array.isArray(rList) ? rList : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat riwayat booking.');
     } finally {
@@ -127,7 +142,7 @@ export const MyBookingsPage: React.FC<MyBookingsPageProps> = ({
 
   const filteredBookings = useMemo(() => {
     if (statusFilter === 'semua') return bookings;
-    return bookings.filter((b) => b.status === statusFilter);
+    return bookings.filter((b) => String(b.status || '').toLowerCase() === statusFilter);
   }, [bookings, statusFilter]);
 
   const handlePay = async (b: Booking) => {
@@ -406,10 +421,15 @@ export const MyBookingsPage: React.FC<MyBookingsPageProps> = ({
               {filteredBookings.map((b) => {
                 const trail = trails.find((t) => t.id === b.trail_id);
                 const mountain = trail ? mountains.find((m) => m.id === trail.mountain_id) : undefined;
-                const st = STATUS_LABELS[b.status];
+                const normalizedStatus = String(b.status || '').trim().toLowerCase();
+                const st = getStatusBadge(b.status);
                 const healthBadge = getHealthSummaryBadge(b);
                 const refund = refunds.find((r) => r.booking_id === b.id);
-                const canCancelOrReschedule = b.status === 'menunggu_bayar' || b.status === 'lunas';
+                const isWaitingPayment = normalizedStatus === 'menunggu_bayar' || normalizedStatus === 'pending';
+                const isPaid = normalizedStatus === 'lunas' || normalizedStatus === 'paid';
+                const isCancelled = normalizedStatus === 'dibatalkan' || normalizedStatus === 'cancelled';
+                const isFinished = normalizedStatus === 'selesai' || normalizedStatus === 'completed';
+                const canCancelOrReschedule = isWaitingPayment || isPaid;
                 const isSavedOffline = offlinePackages.some((p) => p.booking.id === b.id);
 
                 return (
@@ -426,7 +446,7 @@ export const MyBookingsPage: React.FC<MyBookingsPageProps> = ({
                           <span className={`text-xs font-bold px-2.5 py-0.5 rounded-md ${st.badgeClass}`}>
                             {st.label}
                           </span>
-                          {b.status !== 'dibatalkan' && (
+                          {!isCancelled && (
                             <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-md flex items-center gap-1 ${healthBadge.cls}`}>
                               <HeartPulse className="w-3.5 h-3.5" />
                               {healthBadge.label}
@@ -474,7 +494,7 @@ export const MyBookingsPage: React.FC<MyBookingsPageProps> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {b.status === 'menunggu_bayar' && (
+                        {isWaitingPayment && (
                           <>
                             <button
                               type="button"
@@ -499,7 +519,7 @@ export const MyBookingsPage: React.FC<MyBookingsPageProps> = ({
                           </>
                         )}
 
-                        {b.status !== 'dibatalkan' && (
+                        {!isCancelled && (
                           <>
                             <button
                               type="button"
@@ -566,7 +586,7 @@ export const MyBookingsPage: React.FC<MyBookingsPageProps> = ({
                           </>
                         )}
 
-                        {b.status === 'selesai' && mountain && (
+                        {isFinished && mountain && (
                           <button
                             type="button"
                             onClick={() => setReviewTarget({ booking: b, mountain })}
