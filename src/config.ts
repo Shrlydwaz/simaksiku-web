@@ -3,7 +3,7 @@
 export const APP_CONFIG = {
   APP_NAME: 'SimaksiKu',
   USE_MOCK: false,
-  API_BASE_URL: (import.meta as any).env?.VITE_API_BASE_URL || 'https://simaksiku-api-production.up.railway.app/api',
+  API_BASE_URL: (import.meta as any).env?.VITE_API_BASE_URL || 'https://simaksiku-api.vercel.app/api',
   INSURANCE_PRICE_PER_PERSON_DAY: 15000,
   BOOKING_EXPIRY_MINUTES: 60,
   HEALTH_DOC_VALIDITY_DAYS: 7,
