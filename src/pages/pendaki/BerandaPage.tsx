@@ -38,6 +38,57 @@ function getMountainFallbackImage(name?: string): string {
   return rinjaniImg;
 }
 
+function getSafeMountainImage(mountain: Mountain): string {
+  const raw = mountain as Mountain & Record<string, unknown>;
+  const candidates = [raw.photo_url, raw.image_url, raw.image, raw.photo, raw.cover_image];
+  for (const val of candidates) {
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (
+        trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('data:image/')
+      ) {
+        return trimmed;
+      }
+    }
+  }
+  return getMountainFallbackImage(mountain.name);
+}
+
+function getSafeTicketPrice(mountain: Mountain, mTrails: Trail[]): number {
+  const rawM = mountain as Mountain & Record<string, unknown>;
+  const mountainCandidates = [
+    rawM.ticket_price,
+    rawM.price,
+    rawM.base_price,
+    rawM.simaksi_price,
+    rawM.entry_fee,
+  ];
+  for (const val of mountainCandidates) {
+    const num = Number(val);
+    if (Number.isFinite(num) && num > 0) return num;
+  }
+
+  const trailPrices: number[] = [];
+  for (const t of mTrails) {
+    const rawT = t as Trail & Record<string, unknown>;
+    const tCandidates = [rawT.ticket_price, rawT.price, rawT.base_price, rawT.fee, rawT.simaksi_fee];
+    for (const val of tCandidates) {
+      const num = Number(val);
+      if (Number.isFinite(num) && num > 0) {
+        trailPrices.push(num);
+        break;
+      }
+    }
+  }
+  if (trailPrices.length > 0) {
+    return Math.min(...trailPrices);
+  }
+
+  return 0;
+}
+
 function getSafeDurationHours(trail: Trail): number {
   const raw = Number((trail as Trail & { est_duration_hours?: unknown }).est_duration_hours);
   return Number.isFinite(raw) && raw > 0 ? raw : 6;
@@ -692,6 +743,7 @@ export const BerandaPage: React.FC<BerandaPageProps> = ({
             const minDur = mTrails.length
               ? Math.min(...mTrails.map((t) => getSafeDurationHours(t)))
               : null;
+            const ticketPrice = getSafeTicketPrice(m, mTrails);
 
             return (
               <article
@@ -700,7 +752,7 @@ export const BerandaPage: React.FC<BerandaPageProps> = ({
               >
                 <div className="relative aspect-[16/10] bg-emerald-950 overflow-hidden">
                   <img
-                    src={m.photo_url || getMountainFallbackImage(m.name)}
+                    src={getSafeMountainImage(m)}
                     alt={m.name}
                     referrerPolicy="no-referrer"
                     onError={(e) => {
@@ -803,7 +855,7 @@ export const BerandaPage: React.FC<BerandaPageProps> = ({
                       <div className="text-right">
                         <span className="text-xs text-slate-500 block">Mulai Dari</span>
                         <span className="font-mono font-bold text-slate-900 tabular-nums">
-                          {formatRupiah(m.ticket_price)}
+                          {formatRupiah(ticketPrice)}
                           <span className="text-xs font-normal text-slate-500">/hari</span>
                         </span>
                       </div>
@@ -944,11 +996,14 @@ export const BerandaPage: React.FC<BerandaPageProps> = ({
                   </tr>
                   <tr>
                     <td className="py-2.5 px-3 text-slate-600">Tarif Tiket</td>
-                    {comparedMountains.map((m) => (
-                      <td key={m.id} className="py-2.5 px-3 font-mono font-bold text-emerald-900">
-                        {formatRupiah(m.ticket_price)}/hari
-                      </td>
-                    ))}
+                    {comparedMountains.map((m) => {
+                      const mt = trails.filter((t) => t.mountain_id === m.id);
+                      return (
+                        <td key={m.id} className="py-2.5 px-3 font-mono font-bold text-emerald-900">
+                          {formatRupiah(getSafeTicketPrice(m, mt))}/hari
+                        </td>
+                      );
+                    })}
                   </tr>
                   <tr>
                     <td className="py-2.5 px-3 text-slate-600">Aksi</td>

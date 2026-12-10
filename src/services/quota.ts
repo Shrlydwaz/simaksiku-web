@@ -104,12 +104,16 @@ export function calculateTrailQuotaRange(params: {
   );
 }
 
-export function formatRupiah(amount: number): string {
+export function formatRupiah(amount: number | string | null | undefined): string {
+  const num = Number(amount);
+  if (!Number.isFinite(num) || Number.isNaN(num)) {
+    return 'Rp 0';
+  }
   return new Intl.NumberFormat('id-ID', {
     style: 'currency',
     currency: 'IDR',
     maximumFractionDigits: 0,
-  }).format(amount);
+  }).format(num);
 }
 
 const BULAN_ID = [
